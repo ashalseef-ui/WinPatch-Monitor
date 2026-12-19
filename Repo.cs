@@ -163,13 +163,13 @@ ON CONFLICT(path) DO UPDATE SET kb=excluded.kb, arch=excluded.arch, os_key=exclu
     internal static (int Added, int Changed, int Removed) Reindex(string root, IProgress<string>? progress, CancellationToken ct)
     {
         EnsureTable();
-        var known = new Dictionary<string, (long Size, long Ticks)>(StringComparer.OrdinalIgnoreCase);
+        var known = new Dictionary<string, (long Size, long Ticks, string Sha256)>(StringComparer.OrdinalIgnoreCase);
         using (var c0 = Store.Open())
         using (var cmd0 = c0.CreateCommand())
         {
-            cmd0.CommandText = "SELECT path,size_bytes,mtime_ticks FROM repo_files";
+            cmd0.CommandText = "SELECT path,size_bytes,mtime_ticks,sha256 FROM repo_files";
             using var r0 = cmd0.ExecuteReader();
-            while (r0.Read()) known[r0.GetString(0)] = (r0.IsDBNull(1) ? 0 : r0.GetInt64(1), r0.IsDBNull(2) ? 0 : r0.GetInt64(2));
+            while (r0.Read()) known[r0.GetString(0)] = (r0.IsDBNull(1) ? 0 : r0.GetInt64(1), r0.IsDBNull(2) ? 0 : r0.GetInt64(2), r0.IsDBNull(3) ? "" : r0.GetString(3));
         }
 
         var onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -180,14 +180,25 @@ ON CONFLICT(path) DO UPDATE SET kb=excluded.kb, arch=excluded.arch, os_key=exclu
         {
             ct.ThrowIfCancellationRequested();
             onDisk.Add(path);
-            var fi = new FileInfo(path);
-            long ticks = fi.LastWriteTimeUtc.Ticks;
-            bool isKnown = known.TryGetValue(path, out var k);
-            if (isKnown && k.Size == fi.Length && k.Ticks == ticks) continue;
-            progress?.Report("Hashing " + fi.Name + " ...");
-            string name = fi.Name;
-            fresh.Add((new RepoFile(path, KbOf(name), ArchOf(name), OsKeyFromPath(root, path), fi.Length, Sha256Of(path), now, now, ""), ticks));
-            if (isKnown) changed++; else added++;
+            try
+            {
+                var fi = new FileInfo(path);
+                long ticks = fi.LastWriteTimeUtc.Ticks;
+                bool isKnown = known.TryGetValue(path, out var k);
+                progress?.Report("Hashing " + fi.Name + " ...");
+                string name = fi.Name;
+                string sha256 = Sha256Of(path);
+                bool unchanged = isKnown && k.Size == fi.Length && k.Ticks == ticks && string.Equals(k.Sha256, sha256, StringComparison.OrdinalIgnoreCase);
+                if (unchanged) continue;
+                fresh.Add((new RepoFile(path, KbOf(name), ArchOf(name), OsKeyFromPath(root, path), fi.Length, sha256, now, now, ""), ticks));
+                if (isKnown) changed++; else added++;
+            }
+            catch (Exception ex)
+            {
+                if (!File.Exists(path)) onDisk.Remove(path);
+                progress?.Report("Could not inspect " + System.IO.Path.GetFileName(path) + ": " + ex.Message);
+                continue;
+            }
         }
 
         if (fresh.Count > 0)
@@ -290,6 +301,17 @@ ON CONFLICT(path) DO UPDATE SET kb=excluded.kb, arch=excluded.arch, os_key=exclu
             string safeName = System.IO.Path.GetFileName(src);
             if (string.IsNullOrWhiteSpace(safeName) || safeName is "." or "..") continue;
             string dst = RequireUnderRoot(rootFull, System.IO.Path.Combine(q, safeName));
+            string sourceHash = Sha256Of(src);
+            if (File.Exists(dst) && !string.Equals(Sha256Of(dst), sourceHash, StringComparison.OrdinalIgnoreCase))
+            {
+                string stem = System.IO.Path.GetFileNameWithoutExtension(safeName);
+                string ext = System.IO.Path.GetExtension(safeName);
+                for (int suffix = 1; ; suffix++)
+                {
+                    dst = RequireUnderRoot(rootFull, System.IO.Path.Combine(q, stem + "_" + sourceHash.Substring(0, 8) + "_" + suffix + ext));
+                    if (!File.Exists(dst) || string.Equals(Sha256Of(dst), sourceHash, StringComparison.OrdinalIgnoreCase)) break;
+                }
+            }
             if (!string.Equals(System.IO.Path.GetFullPath(src), dst, StringComparison.OrdinalIgnoreCase))
             {
                 progress?.Report("Copying " + safeName + " ...");
@@ -332,19 +354,52 @@ ON CONFLICT(path) DO UPDATE SET kb=excluded.kb, arch=excluded.arch, os_key=exclu
         int ok = 0, kept = 0;
         foreach (var it in items)
         {
-            if (it.Status != "Valid" && !acceptUnverified) { kept++; continue; }
             if (!IsUnderRoot(rootFull, it.QuarantinePath))
                 throw new InvalidOperationException("Quarantine path is outside the repository root.");
+            if (!File.Exists(it.QuarantinePath)) { kept++; continue; }
             Directory.CreateDirectory(dir);
             string safeName = System.IO.Path.GetFileName(it.Name);
             if (string.IsNullOrWhiteSpace(safeName)) { kept++; continue; }
             string target = RequireUnderRoot(rootFull, System.IO.Path.Combine(dir, safeName));
             if (File.Exists(target) && !string.Equals(Sha256Of(target), it.Sha256, StringComparison.OrdinalIgnoreCase))
-                target = RequireUnderRoot(rootFull, System.IO.Path.Combine(dir, System.IO.Path.GetFileNameWithoutExtension(safeName) + "_" + it.Sha256.Substring(0, 8) + System.IO.Path.GetExtension(safeName)));
-            File.Move(it.QuarantinePath, target, true);
+            {
+                string stem = System.IO.Path.GetFileNameWithoutExtension(safeName);
+                string ext = System.IO.Path.GetExtension(safeName);
+                for (int suffix = 1; ; suffix++)
+                {
+                    target = RequireUnderRoot(rootFull, System.IO.Path.Combine(dir, stem + "_" + it.Sha256.Substring(0, 8) + (suffix == 1 ? "" : "_" + suffix) + ext));
+                    if (!File.Exists(target) || string.Equals(Sha256Of(target), it.Sha256, StringComparison.OrdinalIgnoreCase)) break;
+                }
+            }
+
+            try
+            {
+                File.Copy(it.QuarantinePath, target, true);
+            }
+            catch
+            {
+                kept++;
+                continue;
+            }
+            string finalHash = Sha256Of(target);
+            if (!string.Equals(finalHash, it.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                try { File.Delete(target); } catch { }
+                kept++;
+                continue;
+            }
+            var finalSig = CheckSignatures(new[] { target }).GetValueOrDefault(target);
+            if (finalSig.Status != "Valid" && !acceptUnverified)
+            {
+                try { File.Delete(target); } catch { }
+                kept++;
+                continue;
+            }
+            try { File.Delete(it.QuarantinePath); } catch { kept++; continue; }
             var fi = new FileInfo(target);
             using var c = Store.Open();
-            Upsert(c, null, new RepoFile(target, KbOf(safeName), ArchOf(safeName), OsKeyFromPath(rootFull, target), fi.Length, it.Sha256, now, now, SigText(it.Status, it.Subject)), fi.LastWriteTimeUtc.Ticks);
+            string signatureText = SigText(finalSig.Status, finalSig.Subject);
+            Upsert(c, null, new RepoFile(target, KbOf(safeName), ArchOf(safeName), OsKeyFromPath(rootFull, target), fi.Length, finalHash, now, now, signatureText), fi.LastWriteTimeUtc.Ticks);
             ok++;
         }
         WriteManifest(rootFull);

@@ -39,6 +39,7 @@ internal static class Store
     {
         var c = new SqliteConnection($"Data Source={DbPath};Default Timeout=30");
         c.Open();
+        foreach (var suffix in new[] { "", "-wal", "-shm" }) HardenFile(DbPath + suffix);
         return c;
     }
 
@@ -66,7 +67,7 @@ internal static class Store
         lock (Gate)
         {
             using var c = Open();
-            Exec(c, "PRAGMA journal_mode=WAL");
+            Exec(c, "PRAGMA journal_mode=DELETE");
             Exec(c, "CREATE TABLE IF NOT EXISTS devices (host TEXT PRIMARY KEY COLLATE NOCASE, auth TEXT NOT NULL, credential_ref TEXT, source TEXT NOT NULL, last_scan TEXT, pending INTEGER, reboot TEXT, result TEXT)");
 
             var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -136,7 +137,7 @@ internal static class Store
                 new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null)
             };
             if (me != null) keep.Add(me);
-            sec.SetAccessRuleProtection(true, true);
+            sec.SetAccessRuleProtection(true, false);
             foreach (var sid in keep)
                 sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(sid, System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
             foreach (var wk in new[] { System.Security.Principal.WellKnownSidType.BuiltinUsersSid, System.Security.Principal.WellKnownSidType.AuthenticatedUserSid, System.Security.Principal.WellKnownSidType.WorldSid })
@@ -701,8 +702,9 @@ internal static class Store
         using var c = Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText = @"SELECT host AS Host, auth AS Auth, os AS OS,
-  CASE WHEN last_scan IS NULL THEN 'Not scanned'
-       WHEN status IS NOT NULL AND status <> 'OK' THEN 'Scan failed'
+  CASE WHEN status IS NOT NULL AND status <> 'OK' THEN 'Scan failed'
+       WHEN upd_status IS NOT NULL AND upd_status <> '' AND upd_status <> 'OK' THEN 'Updates check failed'
+       WHEN last_scan IS NULL THEN 'Not scanned'
        WHEN last_patch IS NULL THEN 'No patch data'
        WHEN julianday('now') - julianday(last_patch) > $days THEN 'Stale'
        WHEN pending > 0 THEN 'Updates pending'
@@ -716,6 +718,7 @@ internal static class Store
   reboot_reasons AS RebootReason, last_boot AS LastBootUtc, last_scan AS LastScanUtc, status AS Status,
   fail_count AS Failures, source AS Source, upd_msg AS UpdatesNote,
   sw_count AS Apps, sw_third AS ThirdPartyApps, sw_scan AS SoftwareScanUtc, sw_status AS SoftwareStatus,
+  sw_msg AS SoftwareNote,
   manufacturer AS Manufacturer, model AS Model, serial AS Serial, os_version AS OSVersion, os_build AS OSBuild, os_arch AS OSArch,
   ram_gb AS RamGB, disk_free_gb AS FreeCGB, disk_size_gb AS SizeCGB, cpu AS CPU, bios_version AS BIOS, last_user AS LoggedOnUser, domain AS Domain, os_install AS OSInstalled,
   result AS Result
@@ -730,7 +733,7 @@ FROM devices ORDER BY host";
             ("RebootPending", typeof(string)), ("RebootReason", typeof(string)),
             ("LastBootUtc", typeof(string)), ("LastScanUtc", typeof(string)), ("Status", typeof(string)),
             ("Failures", typeof(long)), ("Source", typeof(string)), ("UpdatesNote", typeof(string)),
-            ("Apps", typeof(long)), ("ThirdPartyApps", typeof(long)), ("SoftwareScanUtc", typeof(string)), ("SoftwareStatus", typeof(string)),
+            ("Apps", typeof(long)), ("ThirdPartyApps", typeof(long)), ("SoftwareScanUtc", typeof(string)), ("SoftwareStatus", typeof(string)), ("SoftwareNote", typeof(string)),
             ("Manufacturer", typeof(string)), ("Model", typeof(string)), ("Serial", typeof(string)), ("OSVersion", typeof(string)), ("OSBuild", typeof(string)), ("OSArch", typeof(string)),
             ("RamGB", typeof(double)), ("FreeCGB", typeof(double)), ("SizeCGB", typeof(double)), ("CPU", typeof(string)), ("BIOS", typeof(string)),
             ("LoggedOnUser", typeof(string)), ("Domain", typeof(string)), ("OSInstalled", typeof(string)), ("Result", typeof(string))
@@ -764,6 +767,6 @@ FROM devices ORDER BY host";
     {
         var g = t.AsEnumerable().GroupBy(r => r.Field<string>("Compliance") ?? "?").ToDictionary(x => x.Key, x => x.Count());
         int Get(string k) => g.TryGetValue(k, out var n) ? n : 0;
-        return $"Total {t.Rows.Count} | Compliant {Get("Compliant")} | Stale {Get("Stale")} | Updates pending {Get("Updates pending")} | Reboot pending {Get("Reboot pending")} | Scan failed {Get("Scan failed")} | No patch data {Get("No patch data")} | Not scanned {Get("Not scanned")}";
+        return $"Total {t.Rows.Count} | Compliant {Get("Compliant")} | Stale {Get("Stale")} | Updates pending {Get("Updates pending")} | Updates check failed {Get("Updates check failed")} | Reboot pending {Get("Reboot pending")} | Scan failed {Get("Scan failed")} | No patch data {Get("No patch data")} | Not scanned {Get("Not scanned")}";
     }
 }

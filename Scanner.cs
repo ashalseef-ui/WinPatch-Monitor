@@ -186,9 +186,9 @@ internal static class Scanner
             var t = Task.Run(() => RemoteWua.Search(host, creds, source));
             if (!t.Wait(opt.WuaTimeout))
             {
-                DiagLog.Write(host, "updates", $"TIMEOUT after {opt.WuaTimeout.TotalSeconds:0} s (search abandoned; the background COM call may still be running)");
+                DiagLog.Write(host, "updates", $"TIMEOUT after {opt.WuaTimeout.TotalSeconds:0} s (the remote COM call may still be finishing)");
                 r.UpdatesStatus = "Timeout";
-                r.UpdatesMessage = $"Update search exceeded {opt.WuaTimeout.TotalSeconds:0} s and was abandoned (the server may be slow to reach Windows Update).";
+                r.UpdatesMessage = $"Update search exceeded {opt.WuaTimeout.TotalSeconds:0} s. The remote COM operation may still be finishing.";
                 return;
             }
             r.Updates = t.Result;
@@ -361,7 +361,13 @@ internal static class Scanner
     {
         if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host == "127.0.0.1" || host == "::1") return true;
         if (host.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase)) return true;
-        try { return host.Equals(Dns.GetHostEntry(Dns.GetHostName()).HostName, StringComparison.OrdinalIgnoreCase); }
+        try
+        {
+            if (host.Equals(Dns.GetHostEntry(Dns.GetHostName()).HostName, StringComparison.OrdinalIgnoreCase)) return true;
+            IPAddress[] local = Dns.GetHostAddresses(Dns.GetHostName());
+            IPAddress[] target = Dns.GetHostAddresses(host);
+            return target.Any(a => local.Any(b => b.Equals(a)));
+        }
         catch { return false; }
     }
 
@@ -530,7 +536,10 @@ internal static class ScanEngine
                 var work = Task.Run(() => opt.SoftwareOnly ? Scanner.ScanSoftwareOnly(d, opt) : opt.UpdatesOnly ? Scanner.ScanUpdates(d, opt) : Scanner.Scan(d, opt));
                 try { r = await work.WaitAsync(limit, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
-                catch (TimeoutException) { r = new ScanResult { Status = "Timeout", Message = $"Scan exceeded {limit.TotalSeconds:0} s and was abandoned.", UpdatesStatus = opt.UpdatesOnly ? "Timeout" : "", UpdatesMessage = "Scan exceeded the time limit.", SoftwareStatus = opt.SoftwareOnly ? "Timeout" : "", SoftwareMessage = "Scan exceeded the time limit." }; }
+                catch (TimeoutException)
+                {
+                    r = new ScanResult { Status = "Timeout", Message = $"Scan exceeded {limit.TotalSeconds:0} s.", UpdatesStatus = opt.UpdatesOnly ? "Timeout" : "", UpdatesMessage = "Scan exceeded the time limit.", SoftwareStatus = opt.SoftwareOnly ? "Timeout" : "", SoftwareMessage = "Scan exceeded the time limit." };
+                }
                 try { if (opt.SoftwareOnly) Store.SaveSoftware(d.Host, r); else if (opt.UpdatesOnly) Store.SaveUpdates(d.Host, r); else Store.SaveResult(d.Host, r); }
                 catch (Exception ex) { r = new ScanResult { Status = "Error", Message = "Could not save result: " + Scanner.Short(ex.Message) }; }
                 int n = Interlocked.Increment(ref done);
