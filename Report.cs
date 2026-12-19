@@ -55,13 +55,14 @@ internal static class Report
         sb.Append("<div class=\"kpis\">");
         void K(string label, int n, string cls) => sb.Append("<div class=\"k ").Append(cls).Append("\"><b>").Append(n).Append("</b>").Append(E(label)).Append("</div>");
         K("Devices", grid.Rows.Count, ""); K("Compliant", N("Compliant"), "ok"); K("Stale", N("Stale"), N("Stale") > 0 ? "bad" : "");
-        K("Updates pending", N("Updates pending"), N("Updates pending") > 0 ? "warn" : ""); K("Reboot pending", N("Reboot pending"), N("Reboot pending") > 0 ? "warn" : "");
+        K("Updates pending", N("Updates pending"), N("Updates pending") > 0 ? "warn" : ""); K("Updates check failed", N("Updates check failed"), N("Updates check failed") > 0 ? "bad" : "");
+        K("Reboot pending", N("Reboot pending"), N("Reboot pending") > 0 ? "warn" : "");
         K("Scan failed", N("Scan failed"), N("Scan failed") > 0 ? "bad" : ""); K("Not scanned / no data", N("Not scanned") + N("No patch data"), "");
         int osOut = grid.AsEnumerable().Count(r => F(r, "OSSupport") == "Out of support"), osSoon = grid.AsEnumerable().Count(r => F(r, "OSSupport") == "Ends soon");
         K("OS out of support", osOut, osOut > 0 ? "bad" : ""); K("OS support ends soon", osSoon, osSoon > 0 ? "warn" : "");
         sb.Append("</div>");
 
-        string[] order = { "Scan failed", "Stale", "Updates pending", "Reboot pending", "No patch data", "Not scanned" };
+        string[] order = { "Scan failed", "Updates check failed", "Stale", "Updates pending", "Reboot pending", "No patch data", "Not scanned" };
         sb.Append("<h2>Needs attention</h2>");
         Table(sb, new[] { "Host", "State", "Days since patch", "Pending", "Missing KBs", "Reboot", "Last scan (UTC)" },
             grid.AsEnumerable().Where(r => F(r, "Compliance") != "Compliant")
@@ -102,8 +103,14 @@ internal static class Report
 
         sb.Append("<h2>Scan problems</h2>");
         Table(sb, new[] { "Host", "Status", "Failures in a row", "Detail" },
-            grid.AsEnumerable().Where(r => (F(r, "Status").Length > 0 && F(r, "Status") != "OK") || (F(r, "SoftwareStatus").Length > 0 && F(r, "SoftwareStatus") != "OK"))
-                .Take(200).Select(r => new[] { F(r, "Host"), (F(r, "Status") == "OK" || F(r, "Status").Length == 0) ? "Software: " + F(r, "SoftwareStatus") : F(r, "Status"), F(r, "Failures"), Cut(F(r, "Result"), 160) }),
+            grid.AsEnumerable().Where(r => (F(r, "Status").Length > 0 && F(r, "Status") != "OK")
+                || (F(r, "SoftwareStatus").Length > 0 && F(r, "SoftwareStatus") != "OK")
+                || (F(r, "UpdatesStatus").Length > 0 && F(r, "UpdatesStatus") != "OK"))
+                .Take(200).Select(r => new[] { F(r, "Host"),
+                    F(r, "Status").Length > 0 && F(r, "Status") != "OK" ? F(r, "Status")
+                    : F(r, "UpdatesStatus").Length > 0 && F(r, "UpdatesStatus") != "OK" ? "Updates: " + F(r, "UpdatesStatus")
+                    : "Software: " + F(r, "SoftwareStatus"),
+                    F(r, "Failures"), Cut(F(r, "Status").Length > 0 && F(r, "Status") != "OK" ? F(r, "Result") : F(r, "UpdatesStatus").Length > 0 && F(r, "UpdatesStatus") != "OK" ? F(r, "UpdatesNote") : F(r, "SoftwareNote"), 160) }),
             "No scan problems.");
 
         sb.Append("<h2>Software changes in the ").Append(changeDays == 1 ? "24 hours" : "last " + changeDays + " days").Append("</h2>");

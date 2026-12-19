@@ -169,7 +169,7 @@ public sealed class MainForm : Form
         discoverKind.Items.AddRange(new object[] { "Servers", "Workstations", "All Windows" }); discoverKind.SelectedIndex = 0;
         updateSource.Items.AddRange(new object[] { "Microsoft Windows Update (online)", "Server default (WSUS if configured)" });
         updateSource.SelectedIndex = Store.GetInt("update_source", 0, 0, 1);
-        stateFilter.Items.AddRange(new object[] { "All states", "Compliant", "Stale", "Updates pending", "Reboot pending", "Scan failed", "Not scanned", "No patch data" }); stateFilter.SelectedIndex = 0;
+        stateFilter.Items.AddRange(new object[] { "All states", "Compliant", "Stale", "Updates pending", "Updates check failed", "Reboot pending", "Scan failed", "Not scanned", "No patch data" }); stateFilter.SelectedIndex = 0;
         adDomain.Text = Store.GetSetting("ad_domain", "");
         staleDays.Value = Store.GetInt("stale_days", 45, 1, 365);
         concurrency.Value = Store.GetInt("concurrency", 20, 1, 100);
@@ -419,7 +419,7 @@ public sealed class MainForm : Form
                     "Compliant" => (Color.FromArgb(220, 242, 227), Color.FromArgb(21, 98, 52)),
                     "Stale" => (Color.FromArgb(253, 222, 222), Color.FromArgb(160, 25, 25)),
                     "Updates pending" or "Reboot pending" => (Color.FromArgb(255, 238, 205), Color.FromArgb(140, 80, 0)),
-                    "Scan failed" => (Color.FromArgb(226, 229, 235), Color.FromArgb(60, 68, 82)),
+                    "Scan failed" or "Updates check failed" => (Color.FromArgb(226, 229, 235), Color.FromArgb(60, 68, 82)),
                     _ => null
                 };
                 if (c != null) { e.CellStyle.BackColor = c.Value.back; e.CellStyle.ForeColor = c.Value.fore; e.CellStyle.Font = Ui.Bold; e.CellStyle.SelectionBackColor = c.Value.back; e.CellStyle.SelectionForeColor = c.Value.fore; }
