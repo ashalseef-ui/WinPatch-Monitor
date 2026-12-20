@@ -22,9 +22,24 @@ internal static class Program
 
     internal static bool HasFlag(string[] args, string name) => args.Any(a => a.Equals(name, StringComparison.OrdinalIgnoreCase));
 
+    // Crash log next to inventory.db (startup-error.log). Never throws.
+    internal static void LogCrash(string kind, Exception? ex)
+    {
+        try
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(Store.DbPath))!;
+            Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder, "startup-error.log"), DateTime.UtcNow.ToString("u") + " " + kind + Environment.NewLine + (ex?.ToString() ?? "(no exception object)") + Environment.NewLine);
+        }
+        catch { }
+        try { if (ex != null) DiagLog.Error("-", kind, ex); } catch { }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash("Unhandled exception" + (e.IsTerminating ? " (terminating)" : ""), e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) => { LogCrash("Unobserved task exception", e.Exception); e.SetObserved(); };
         var db = ArgValue(args, "--db");
         if (!string.IsNullOrWhiteSpace(db)) Store.DbPath = db;
 
@@ -35,6 +50,13 @@ internal static class Program
         try
         {
             ApplicationConfiguration.Initialize();
+            // Errors in event handlers (including async void) are logged and the app keeps running instead of closing.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (_, e) =>
+            {
+                LogCrash("UI thread exception", e.Exception);
+                try { MessageBox.Show("An unexpected error occurred and was written to startup-error.log next to inventory.db.\n\n" + e.Exception.Message + "\n\nThe program keeps running. If this repeats, restart it and send the log to the maintainer.", "Unexpected error", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
+            };
             Application.Run(new MainForm());
             return 0;
         }
@@ -79,7 +101,9 @@ internal static class Headless
             var devices = Store.GetDevices();
             Log($"Headless scan started: {devices.Count} devices, concurrency {par}, missing-update search {(wua ? (source == RemoteWua.SourceMicrosoft ? "on (Microsoft online)" : "on (server default)") : "off")}{(updatesOnly ? ", updates only" : "")}, software inventory {(software ? (softwareOnly ? "on (software only)" : "on") : "off")}.");
             var sw = Stopwatch.StartNew();
-            ScanEngine.RunAsync(devices, new ScanOptions { Concurrency = par, IncludeWua = wua, UpdatesOnly = updatesOnly, UpdateSource = source, IncludeSoftware = software, SoftwareOnly = softwareOnly }, null, CancellationToken.None).GetAwaiter().GetResult();
+            ScanTally tally;
+            try { tally = ScanEngine.RunAsync(devices, new ScanOptions { Concurrency = par, IncludeWua = wua, UpdatesOnly = updatesOnly, UpdateSource = source, IncludeSoftware = software, SoftwareOnly = softwareOnly }, null, CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (ScanBusyException) { Log("SKIPPED: another scan is already running against this inventory."); return 4; }
 
             var table = Store.LoadGrid(stale);
             Log($"Headless scan finished in {sw.Elapsed.TotalMinutes:0.0} min. " + Store.Summarize(table));
@@ -96,7 +120,8 @@ internal static class Headless
             if (!string.IsNullOrWhiteSpace(export)) { CsvExport.Write(export, table.DefaultView); Log("Exported " + export); }
             string? reportDir = Program.ArgValue(args, "--report");
             if (!string.IsNullOrWhiteSpace(reportDir) && !reportDir.StartsWith("--")) { try { Log("Report written: " + Report.WriteDaily(reportDir, stale)); } catch (Exception rex) { Log("Report failed: " + rex.Message); } }
-            return 0;
+            Log($"Result: {tally.Scanned} scanned, {tally.Failed} with problems.");
+            return tally.Failed > 0 ? 1 : 0;   // exit codes: 0 all OK | 1 finished, some devices failed | 2 fatal error | 4 skipped, another scan running
         }
         catch (Exception ex) { Log("FATAL " + ex); return 2; }
     }
@@ -631,6 +656,7 @@ public sealed class MainForm : Form
             RefreshGrid();
             Notify.ScanSummary(softwareOnly ? "Software scan" : updatesOnly ? "Update check" : "Scan", devices.Count, token.IsCancellationRequested, DateTime.Now - started, failed, this);
         }
+        catch (ScanBusyException ex) { status.Text = "Scan not started: another scan is running."; MessageBox.Show(this, ex.Message, "Scan already running", MessageBoxButtons.OK, MessageBoxIcon.Information); }
         catch (Exception ex) { status.Text = "Scan error: " + ex.Message; Notify.Error("Scan failed", ex, "The scan"); }
         finally { cts?.Dispose(); cts = null; SetBusy(false); RefreshGrid(); }
     }
