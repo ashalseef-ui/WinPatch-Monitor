@@ -52,6 +52,7 @@ internal static class DeviceGroups
         try
         {
             if (!File.Exists(RulesPath)) { try { File.WriteAllText(RulesPath, DefaultJson); } catch { } }
+            Store.HardenFile(RulesPath);
             string text = File.Exists(RulesPath) ? File.ReadAllText(RulesPath) : DefaultJson;
             return (JsonSerializer.Deserialize<List<GroupRule>>(text, opt) ?? new()).Where(r => r.Enabled && r.Dimension.Trim().Length > 0 && r.Value.Trim().Length > 0).ToList();
         }

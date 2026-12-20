@@ -123,6 +123,8 @@ internal static partial class Store
             if (historyDays > 0) Exec(c, $"DELETE FROM scan_history WHERE ts < date('now','-{historyDays} days')");
         }
         foreach (var suffix in new[] { "", "-wal", "-shm" }) HardenFile(DbPath + suffix);
+        WarnIfFolderWritableByOthers();
+        TryDailyBackup();
     }
 
     // The inventory lists every installed program on every server, which is a map for an attacker. Best effort: keep access to

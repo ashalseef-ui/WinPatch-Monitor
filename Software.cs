@@ -223,6 +223,7 @@ internal static class SoftwareScanner
     internal static HostFacts ReadFacts(ManagementScope scope)
     {
         var f = new HostFacts();
+        var factsWatch = System.Diagnostics.Stopwatch.StartNew();
         System.Management.EnumerationOptions Eo() => new() { Timeout = TimeSpan.FromSeconds(60), ReturnImmediately = false, Rewindable = false };
         void Q(string wql, Action<ManagementObject> read)
         {
@@ -253,11 +254,14 @@ internal static class SoftwareScanner
             if (double.TryParse(S(mo["FreeSpace"]), NumberStyles.Any, CultureInfo.InvariantCulture, out var fr)) f.SystemDriveFreeGb = Math.Round(fr / 1073741824.0, 1);
         });
         // All fixed volumes and all physical disks (the single-row Q above only keeps the first row).
+        // The extra inventory queries are optional: short timeout each, and skipped entirely when the host is already slow,
+        // so they can never push a scan past its time limit.
         void QAll(string wql, Action<ManagementObject> read, Action ok)
         {
+            if (factsWatch.Elapsed > TimeSpan.FromSeconds(45)) return;
             try
             {
-                using var s = new ManagementObjectSearcher(scope, new ObjectQuery(wql), Eo());
+                using var s = new ManagementObjectSearcher(scope, new ObjectQuery(wql), new System.Management.EnumerationOptions { Timeout = TimeSpan.FromSeconds(15), ReturnImmediately = false, Rewindable = false });
                 using var col = s.Get();
                 foreach (ManagementObject mo in col) { using (mo) { read(mo); } }
                 ok();

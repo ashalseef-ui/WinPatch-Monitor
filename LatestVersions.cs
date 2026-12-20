@@ -66,6 +66,7 @@ internal static class LatestVersions
         {
             var defaults = JsonSerializer.Deserialize<List<Feed>>(DefaultJson, opt) ?? new();
             if (!File.Exists(CatalogPath)) File.WriteAllText(CatalogPath, DefaultJson);
+            Store.HardenFile(CatalogPath);   // the feed list decides which URLs the program downloads from, so it must not be editable by everyone
             var user = JsonSerializer.Deserialize<List<Feed>>(File.ReadAllText(CatalogPath), opt) ?? new();
             // Feeds added by a newer version of the program are appended to the user's file; the user's own lines are never changed.
             var missing = defaults.Where(d => !user.Any(u => string.Equals(u.Name, d.Name, StringComparison.Ordinal))).ToList();
@@ -139,7 +140,7 @@ internal static class LatestVersions
     {
         var feeds = LoadCatalog();
         var errors = new List<string>();
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        using var http = new HttpClient(NetDefaults.Handler()) { Timeout = TimeSpan.FromSeconds(25) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("WinPatchMonitor/1.0");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/plain, text/html, */*");
         var results = new List<(string Name, string Ver, string Err)>();

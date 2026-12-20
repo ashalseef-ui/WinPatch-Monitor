@@ -29,7 +29,7 @@ internal static class RiskFeeds
 
     static HttpClient NewClient(int minutes)
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromMinutes(minutes) };
+        var http = new HttpClient(NetDefaults.Handler()) { Timeout = TimeSpan.FromMinutes(minutes) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("WinPatchMonitor/1.0");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return http;

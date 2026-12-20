@@ -1,4 +1,4 @@
-WinPatch Monitor v0.9 - setup notes
+WinPatch Monitor v0.10 - setup notes
 ====================================
 
 1. BUILD AND RUN
@@ -29,6 +29,14 @@ WinPatch Monitor v0.9 - setup notes
    2 = fatal error | 4 = skipped because another scan (scheduled or from the window) is running on the same inventory.
    Use these in Task Scheduler / monitoring to alert on 1 and 2. Only one scan runs per inventory at a time (scan.lock next to
    inventory.db). Unexpected program errors are written to startup-error.log next to inventory.db and the window keeps running.
+
+3c. BACKUPS AND FOLDER SECURITY
+   Once a day (at program start / scheduled scan) a consistent copy of inventory.db is written to the "backups" folder next to it and
+   the newest 14 are kept (setting backup_keep; 0 = off). Copy that folder somewhere else too: it is not a disaster-recovery plan
+   by itself. To restore, close the program and copy a backup over inventory.db.
+   Keep the program folder writable by IT staff only. If ordinary users can write there, a warning is written to diagnostic.log.
+   latest-versions.json and device-groups.json get the same restricted permissions as the database.
+   Downloads (latest versions, threat feeds) use the system proxy and sign in with the current Windows account.
 
 4. LOAD ON THE NETWORK
    Default is 20 parallel scans (maximum 100). Start there. Run the first full scan outside busy clinical hours and
