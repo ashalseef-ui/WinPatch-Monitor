@@ -28,7 +28,7 @@ internal static class Program
         var db = ArgValue(args, "--db");
         if (!string.IsNullOrWhiteSpace(db)) Store.DbPath = db;
 
-        // Headless mode for Task Scheduler:  WinPatchMonitor.exe --scan-all [--concurrency 25] [--wua | --updates] [--updates-only] [--software | --software-only] [--report C:\\reports] [--update-source microsoft|default] [--stale-days 45] [--export C:\reports\patch.csv] [--db path]
+        // Headless mode for Task Scheduler:  WinPatchMonitor.exe --scan-all [--concurrency 25] [--wua | --updates] [--updates-only] [--software | --software-only] [--report C:\\reports] [--update-source microsoft|default] [--stale-days 45] [--refresh-risk] [--export C:\reports\patch.csv] [--db path]
         if (HasFlag(args, "--report-only")) return Headless.ReportOnly(args);   // build the report from the stored data, no scan
         if (HasFlag(args, "--scan-all")) return Headless.Run(args);
 
@@ -83,6 +83,15 @@ internal static class Headless
 
             var table = Store.LoadGrid(stale);
             Log($"Headless scan finished in {sw.Elapsed.TotalMinutes:0.0} min. " + Store.Summarize(table));
+            if (Program.HasFlag(args, "--refresh-risk"))
+            {
+                try
+                {
+                    var rerrs = RiskFeeds.RefreshAsync(null, CancellationToken.None).GetAwaiter().GetResult();
+                    Log("Threat feeds refreshed" + (rerrs.Count > 0 ? " with problems: " + string.Join("; ", rerrs) : "."));
+                }
+                catch (Exception rex) { Log("Threat feed refresh failed: " + rex.Message); }
+            }
             string? export = Program.ArgValue(args, "--export");
             if (!string.IsNullOrWhiteSpace(export)) { CsvExport.Write(export, table.DefaultView); Log("Exported " + export); }
             string? reportDir = Program.ArgValue(args, "--report");
@@ -249,6 +258,7 @@ public sealed class MainForm : Form
         Item(updMenu, "Check missing updates (all shown)", () => Fire(checkAll), true);
         updMenu.Items.Add(new ToolStripSeparator());
         Item(updMenu, "View missing updates / plan", () => Fire(viewUpdates));
+        Item(updMenu, "Fix first: rank by exploit risk (CISA KEV, EPSS)...", () => new RiskForm().Show(this));
         var swMenu = NewMenu();
         Item(swMenu, "Scan software (selected)", () => Fire(softwareSelected), true);
         Item(swMenu, "Scan software (all shown)", () => Fire(softwareAll), true);

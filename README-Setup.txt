@@ -50,6 +50,15 @@ WinPatch Monitor v0.9 - setup notes
    (Home/Pro vs Enterprise/Education, LTSC); ESU is not detected. "Ends soon" means 180 days or less. Edit the tables in
    OsLifecycle.cs to change a date.
 
+5d. FIX FIRST (RISK RANKING OF MISSING WINDOWS UPDATES)
+   Missing updates > "Fix first: rank by exploit risk" ranks every missing KB by real-world risk. Run "Check missing updates" first,
+   then "Refresh threat feeds" (this computer needs internet; the scanned servers do not). Feeds: CISA Known Exploited
+   Vulnerabilities (incl. the ransomware-use flag), Microsoft security update data (KB -> CVE, CVSS, exploitability) and FIRST EPSS.
+   Priority: 1 Fix now = KEV + used by ransomware; 2 Urgent = on KEV or Microsoft says exploited; 3 High = EPSS >= 10%, Microsoft
+   "exploitation more likely" or CVSS >= 9; 4 Medium = CVSS >= 7 or Critical/Important; 5 Low. Updates with no CVE data fall back to
+   Microsoft's severity. Headless: add --refresh-risk to --scan-all; the HTML report then has a "Fix first" section.
+   Covers Windows / Microsoft updates only. Third-party software is not assessed yet.
+
 6. DATA PROTECTION
    inventory.db lists all installed software. At start the app restricts the database files to the current user, SYSTEM and local
    Administrators (best effort). If a scheduled task must run as a different non-admin account, set the environment

@@ -70,6 +70,18 @@ internal static class Report
                 .Select(r => new[] { F(r, "Host"), F(r, "Compliance"), F(r, "DaysSincePatch"), F(r, "PendingUpdates"), Cut(F(r, "MissingKBs"), 120), F(r, "RebootPending"), F(r, "LastScanUtc") }),
             "Every scanned device is compliant.");
 
+        sb.Append("<h2>Fix first: missing Windows updates ranked by exploit risk</h2>");
+        try
+        {
+            var risk = RiskModel.Compute();
+            Table(sb, new[] { "Priority", "KB", "Update", "Devices", "Why", "KEV CVEs", "Ransomware CVEs", "Max CVSS", "Max EPSS %", "KEV due", "Top CVEs" },
+                risk.Where(x => x.Rank <= 3).Take(40).Select(x => new[] { RiskModel.Labels[x.Rank], x.Kb, Cut(x.Title, 100), x.Devices.ToString(), x.Basis, x.KevCves.ToString(), x.RansomCves.ToString(),
+                    x.MaxCvss.ToString("0.#"), (x.MaxEpss * 100).ToString("0.#"), x.KevDue, x.TopCves }),
+                "No missing update ranks High or above (or the threat feeds have not been refreshed yet: use Fix first > Refresh threat feeds, or --refresh-risk).");
+            sb.Append("<p class=\"none\">").Append(E(RiskModel.FeedInfo())).Append("</p>");
+        }
+        catch (Exception rex) { sb.Append("<p class=\"none\">Risk ranking unavailable: ").Append(E(rex.Message)).Append("</p>"); }
+
         sb.Append("<h2>Operating system support</h2>");
         Table(sb, new[] { "Host", "Operating system", "Release", "Build", "Support", "Ends", "Note" },
             grid.AsEnumerable().Where(r => F(r, "OSSupport") is "Out of support" or "Ends soon" or "Unknown")

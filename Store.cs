@@ -9,7 +9,7 @@ namespace WinPatchMonitor;
 
 internal sealed record Device(string Host, string Mode, string Reference);
 
-internal static class Store
+internal static partial class Store
 {
     static readonly object Gate = new();
 
