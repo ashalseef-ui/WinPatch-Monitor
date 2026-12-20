@@ -82,6 +82,21 @@ internal static class Report
         }
         catch (Exception rex) { sb.Append("<p class=\"none\">Risk ranking unavailable: ").Append(E(rex.Message)).Append("</p>"); }
 
+        sb.Append("<h2>Device groups (automatic segments)</h2>");
+        try
+        {
+            var grp = DeviceGroups.Assign(grid);
+            foreach (var dim in grp.Dimensions.Where(d => d != "Compliance state"))
+            {
+                var rows = grp.Devices.GroupBy(d => grp.ByHost[d.Host][dim], StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Take(40).ToList();
+                if (rows.Count < 2 && dim is not ("Business criticality" or "Compliance scope")) continue;
+                sb.Append("<h3 style=\"margin:14px 0 4px;font-size:14px\">").Append(E(dim)).Append("</h3>");
+                Table(sb, new[] { "Group", "Devices", "Compliant", "Not compliant" },
+                    rows.Select(g => new[] { g.Key, g.Count().ToString(), g.Count(d => d.Compliance == "Compliant").ToString(), g.Count(d => d.Compliance != "Compliant").ToString() }), "No devices.");
+            }
+        }
+        catch (Exception gex) { sb.Append("<p class=\"none\">Device groups unavailable: ").Append(E(gex.Message)).Append("</p>"); }
+
         sb.Append("<h2>Operating system support</h2>");
         Table(sb, new[] { "Host", "Operating system", "Release", "Build", "Support", "Ends", "Note" },
             grid.AsEnumerable().Where(r => F(r, "OSSupport") is "Out of support" or "Ends soon" or "Unknown")

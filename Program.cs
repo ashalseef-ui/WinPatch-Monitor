@@ -271,6 +271,7 @@ public sealed class MainForm : Form
         addMenu.Items.Add(new ToolStripSeparator());
         Item(addMenu, "Manage credentials...", () => Fire(credentials));
         var repMenu = NewMenu();
+        Item(repMenu, "Device groups (automatic segments)...", () => new GroupsForm().Show(this));
         Item(repMenu, "Report (HTML + CSV)...", () => Fire(reportBtn));
         Item(repMenu, "Export inventory CSV", () => ExportCsv(false));
         Item(repMenu, "Export history CSV", () => ExportCsv(true));
@@ -660,6 +661,7 @@ public sealed class MainForm : Form
         progress.Indeterminate = true; progress.Caption = "Discovering computers in " + domain; progress.Active = true;
         try
         {
+            var ouMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // host -> AD distinguishedName (drives automatic department / OU groups)
             var names = await Task.Run(() =>
             {
                 var found = new List<string>();
@@ -673,16 +675,17 @@ public sealed class MainForm : Form
                 string filter = $"(&(objectCategory=computer){os}(!(userAccountControl:1.2.840.113556.1.4.803:=2))(lastLogonTimestamp>={cutoff}))";
                 using var root = new DirectoryEntry("LDAP://" + domain);
                 using var searcher = new DirectorySearcher(root) { Filter = filter, PageSize = 500, SizeLimit = 0 };
-                searcher.PropertiesToLoad.Add("dNSHostName"); searcher.PropertiesToLoad.Add("name");
+                searcher.PropertiesToLoad.Add("dNSHostName"); searcher.PropertiesToLoad.Add("name"); searcher.PropertiesToLoad.Add("distinguishedName");
                 using var results = searcher.FindAll();
                 foreach (SearchResult r in results)
                 {
                     var p = r.Properties.Contains("dNSHostName") ? r.Properties["dNSHostName"] : r.Properties["name"];
-                    if (p.Count > 0) { var value = p[0]?.ToString(); if (value != null && ValidHost(value)) found.Add(value); }
+                    if (p.Count > 0) { var value = p[0]?.ToString(); if (value != null && ValidHost(value)) { found.Add(value); if (r.Properties.Contains("distinguishedName") && r.Properties["distinguishedName"].Count > 0) ouMap[value] = r.Properties["distinguishedName"][0]?.ToString() ?? ""; } }
                 }
                 return found.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             });
             int added = Store.UpsertMany(names, "current", "", "ad", overwrite: false);
+            Store.SetOu(ouMap);   // also refreshes the OU of devices that already existed, so moves in AD flow into the groups
             RefreshGrid();
             status.Text = $"AD discovery: {names.Count} computers found, {added} new, {names.Count - added} already in inventory. No scans were started.";
             Notify.Done("AD discovery finished", status.Text);

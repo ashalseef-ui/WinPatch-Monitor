@@ -59,6 +59,17 @@ WinPatch Monitor v0.9 - setup notes
    Microsoft's severity. Headless: add --refresh-risk to --scan-all; the HTML report then has a "Fix first" section.
    Covers Windows / Microsoft updates only. Third-party software is not assessed yet.
 
+5e. DEVICE GROUPS (AUTOMATIC SEGMENTS)
+   Reports & Export > "Device groups (automatic segments)". Pick "Group by": operating system, device type (server / workstation),
+   network subnet, department (top-level AD OU), full AD location, compliance state, or any dimension you define. Each group shows
+   its patch compliance and how many devices have Fix now / Urgent updates. Nothing is maintained by hand: groups are recomputed
+   from scan data, so new or moved devices land in the right group by themselves.
+   - Department / OU comes from "Discover AD" (re-run it to pick up OU moves). Manually added devices show "unknown".
+   - Subnet comes from the hardware scan and is shown as /24 (the subnet mask is not collected). Use a CIDR in a rule for other sizes.
+   - Business criticality, compliance scope or any other segment: edit device-groups.json (next to inventory.db, created on first use with
+     disabled examples). A rule matches on Host (regex), Ou (regex on e.g. Radiology/Servers), Os (regex), Type, Subnet (CIDR list).
+     First matching rule per dimension wins; a rule with no conditions is the default; unmatched devices show "Unassigned".
+
 6. DATA PROTECTION
    inventory.db lists all installed software. At start the app restricts the database files to the current user, SYSTEM and local
    Administrators (best effort). If a scheduled task must run as a different non-admin account, set the environment

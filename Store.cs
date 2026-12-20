@@ -86,7 +86,7 @@ internal static partial class Store
                 ("serial", "TEXT"), ("bios_version", "TEXT"), ("cpu", "TEXT"), ("ram_gb", "REAL"), ("disk_free_gb", "REAL"), ("disk_size_gb", "REAL"),
                 ("last_user", "TEXT"), ("domain", "TEXT"),
                 ("sw_scan", "TEXT"), ("sw_status", "TEXT"), ("sw_msg", "TEXT"), ("sw_count", "INTEGER"), ("sw_third", "INTEGER"),
-                ("missing_kbs", "TEXT"), ("oldest_missing_days", "INTEGER")
+                ("missing_kbs", "TEXT"), ("oldest_missing_days", "INTEGER"), ("ou", "TEXT")
             };
             foreach (var (name, type) in added)
                 if (!existing.Contains(name)) Exec(c, $"ALTER TABLE devices ADD COLUMN {name} {type}");
