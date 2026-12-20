@@ -21,7 +21,15 @@ internal sealed class HostFacts
     public string OsVersion = "", OsBuild = "", OsArch = "", Manufacturer = "", Model = "", Serial = "", BiosVersion = "";
     public string Cpu = "", LastUser = "", Domain = "", OsInstallDate = "";
     public double? RamGb, SystemDriveFreeGb, SystemDriveSizeGb;
+    // Wider hardware inventory. The "Read" flags stay false when the WMI query failed, so a failed read never wipes the stored list.
+    public List<DiskInfo> Disks = new(); public bool DisksRead;
+    public List<NicInfo> Nics = new(); public bool NicsRead;
 }
+
+// Kind = "Physical" (Win32_DiskDrive) or "Volume" (fixed local drive letter, Win32_LogicalDisk).
+internal sealed record DiskInfo(string Kind, string Name, string Detail, double? SizeGb, double? FreeGb, string Serial);
+// One IP-enabled network adapter.
+internal sealed record NicInfo(string Name, string Mac, string Ips, string Gateway, string Dns, bool Dhcp);
 
 internal static class SoftwareScanner
 {
@@ -244,6 +252,32 @@ internal static class SoftwareScanner
             if (double.TryParse(S(mo["Size"]), NumberStyles.Any, CultureInfo.InvariantCulture, out var sz)) f.SystemDriveSizeGb = Math.Round(sz / 1073741824.0, 0);
             if (double.TryParse(S(mo["FreeSpace"]), NumberStyles.Any, CultureInfo.InvariantCulture, out var fr)) f.SystemDriveFreeGb = Math.Round(fr / 1073741824.0, 1);
         });
+        // All fixed volumes and all physical disks (the single-row Q above only keeps the first row).
+        void QAll(string wql, Action<ManagementObject> read, Action ok)
+        {
+            try
+            {
+                using var s = new ManagementObjectSearcher(scope, new ObjectQuery(wql), Eo());
+                using var col = s.Get();
+                foreach (ManagementObject mo in col) { using (mo) { read(mo); } }
+                ok();
+            }
+            catch { }
+        }
+        static double? Gb(object? o, int digits) => double.TryParse(Convert.ToString(o), NumberStyles.Any, CultureInfo.InvariantCulture, out var v) ? Math.Round(v / 1073741824.0, digits) : null;
+        static string Join(object? o) => o is string[] a ? string.Join(", ", a.Where(x => !string.IsNullOrWhiteSpace(x))) : "";
+        var volumes = new List<DiskInfo>(); var physical = new List<DiskInfo>();
+        QAll("SELECT DeviceID,VolumeName,FileSystem,Size,FreeSpace FROM Win32_LogicalDisk WHERE DriveType=3",
+            mo => volumes.Add(new DiskInfo("Volume", S(mo["DeviceID"]), (S(mo["VolumeName"]) + " " + S(mo["FileSystem"])).Trim(), Gb(mo["Size"], 0), Gb(mo["FreeSpace"], 1), "")),
+            () => { });
+        bool physOk = false;
+        QAll("SELECT Model,SerialNumber,Size,MediaType,InterfaceType FROM Win32_DiskDrive",
+            mo => physical.Add(new DiskInfo("Physical", S(mo["Model"]), (S(mo["MediaType"]) + " " + S(mo["InterfaceType"])).Trim(), Gb(mo["Size"], 0), null, S(mo["SerialNumber"]))),
+            () => physOk = true);
+        if (volumes.Count > 0 || physOk) { f.Disks.AddRange(physical); f.Disks.AddRange(volumes); f.DisksRead = true; }
+        QAll("SELECT Description,MACAddress,IPAddress,DefaultIPGateway,DNSServerSearchOrder,DHCPEnabled FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled=TRUE",
+            mo => f.Nics.Add(new NicInfo(S(mo["Description"]), S(mo["MACAddress"]), Join(mo["IPAddress"]), Join(mo["DefaultIPGateway"]), Join(mo["DNSServerSearchOrder"]), mo["DHCPEnabled"] is true)),
+            () => f.NicsRead = true);
         return f;
     }
 }

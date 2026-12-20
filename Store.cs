@@ -111,6 +111,11 @@ internal static class Store
             Exec(c, "CREATE INDEX IF NOT EXISTS ix_swchg_ts ON software_changes(ts)");
             Exec(c, "CREATE INDEX IF NOT EXISTS ix_swchg_host ON software_changes(host, ts)");
             Exec(c, "CREATE TABLE IF NOT EXISTS host_patches (host TEXT NOT NULL COLLATE NOCASE, kb TEXT NOT NULL, description TEXT, installed_on TEXT, installed_by TEXT, found_utc TEXT, PRIMARY KEY (host, kb))");
+            Exec(c, "CREATE TABLE IF NOT EXISTS host_disks (host TEXT NOT NULL COLLATE NOCASE, kind TEXT NOT NULL, name TEXT NOT NULL, detail TEXT, size_gb REAL, free_gb REAL, serial TEXT, found_utc TEXT)");
+            Exec(c, "CREATE INDEX IF NOT EXISTS ix_host_disks ON host_disks(host)");
+            Exec(c, "CREATE TABLE IF NOT EXISTS host_nics (host TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL, mac TEXT, ips TEXT, gateway TEXT, dns TEXT, dhcp INTEGER, found_utc TEXT)");
+            Exec(c, "CREATE INDEX IF NOT EXISTS ix_host_nics_mac ON host_nics(mac)");
+            Exec(c, "CREATE INDEX IF NOT EXISTS ix_host_nics ON host_nics(host)");
             Exec(c, "CREATE TABLE IF NOT EXISTS latest_versions (feed TEXT PRIMARY KEY, version TEXT, checked_utc TEXT, error TEXT)");
             int changeDays = LocalInt(c, "sw_changes_days", 365, 0, 3650);   // 0 = keep forever
             int historyDays = LocalInt(c, "history_days", 90, 0, 3650);      // 0 = keep forever
@@ -219,6 +224,10 @@ internal static class Store
             foreach (var h in hosts) { ph.Value = h; cmd.ExecuteNonQuery(); }
             cmd.CommandText = "DELETE FROM software_changes WHERE host=$h";
             foreach (var h in hosts) { ph.Value = h; cmd.ExecuteNonQuery(); }
+            cmd.CommandText = "DELETE FROM host_disks WHERE host=$h";
+            foreach (var h in hosts) { ph.Value = h; cmd.ExecuteNonQuery(); }
+            cmd.CommandText = "DELETE FROM host_nics WHERE host=$h";
+            foreach (var h in hosts) { ph.Value = h; cmd.ExecuteNonQuery(); }
             tx.Commit();
         }
         return removed;
@@ -245,6 +254,10 @@ internal static class Store
             cmd.CommandText = "DELETE FROM software";
             cmd.ExecuteNonQuery();
             cmd.CommandText = "DELETE FROM software_changes";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "DELETE FROM host_disks";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "DELETE FROM host_nics";
             cmd.ExecuteNonQuery();
             cmd.CommandText = "DELETE FROM devices";
             return cmd.ExecuteNonQuery();
@@ -406,6 +419,57 @@ internal static class Store
         P(up, "$sn", f.Serial); P(up, "$bv", f.BiosVersion); P(up, "$cpu", f.Cpu); P(up, "$ram", f.RamGb); P(up, "$df", f.SystemDriveFreeGb); P(up, "$ds", f.SystemDriveSizeGb);
         P(up, "$u", f.LastUser); P(up, "$dm", f.Domain); P(up, "$h", host);
         up.ExecuteNonQuery();
+
+        // Disks and network adapters: replace the stored list only when that query actually succeeded.
+        string now = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss");
+        if (f.DisksRead)
+        {
+            using var del = c.CreateCommand(); del.Transaction = tx;
+            del.CommandText = "DELETE FROM host_disks WHERE host=$h"; P(del, "$h", host); del.ExecuteNonQuery();
+            foreach (var d in f.Disks)
+            {
+                using var ins = c.CreateCommand(); ins.Transaction = tx;
+                ins.CommandText = "INSERT INTO host_disks(host,kind,name,detail,size_gb,free_gb,serial,found_utc) VALUES($h,$k,$n,$d,$s,$f,$sn,$t)";
+                P(ins, "$h", host); P(ins, "$k", d.Kind); P(ins, "$n", d.Name); P(ins, "$d", d.Detail); P(ins, "$s", d.SizeGb); P(ins, "$f", d.FreeGb); P(ins, "$sn", d.Serial); P(ins, "$t", now);
+                ins.ExecuteNonQuery();
+            }
+        }
+        if (f.NicsRead)
+        {
+            using var del = c.CreateCommand(); del.Transaction = tx;
+            del.CommandText = "DELETE FROM host_nics WHERE host=$h"; P(del, "$h", host); del.ExecuteNonQuery();
+            foreach (var n in f.Nics)
+            {
+                using var ins = c.CreateCommand(); ins.Transaction = tx;
+                ins.CommandText = "INSERT INTO host_nics(host,name,mac,ips,gateway,dns,dhcp,found_utc) VALUES($h,$n,$m,$i,$g,$d,$dh,$t)";
+                P(ins, "$h", host); P(ins, "$n", n.Name); P(ins, "$m", n.Mac); P(ins, "$i", n.Ips); P(ins, "$g", n.Gateway); P(ins, "$d", n.Dns); P(ins, "$dh", n.Dhcp ? 1 : 0); P(ins, "$t", now);
+                ins.ExecuteNonQuery();
+            }
+        }
+    }
+
+    // Stored disks and network adapters of one device (for the device window).
+    internal static (List<DiskInfo> Disks, List<NicInfo> Nics) LoadHardwareDetail(string host)
+    {
+        var disks = new List<DiskInfo>(); var nics = new List<NicInfo>();
+        using var c = Open();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT kind,name,detail,size_gb,free_gb,serial FROM host_disks WHERE host=$h ORDER BY kind DESC, name";
+            P(cmd, "$h", host);
+            using var r = cmd.ExecuteReader();
+            string S(int i) => r.IsDBNull(i) ? "" : r.GetString(i);
+            while (r.Read()) disks.Add(new DiskInfo(S(0), S(1), S(2), r.IsDBNull(3) ? null : r.GetDouble(3), r.IsDBNull(4) ? null : r.GetDouble(4), S(5)));
+        }
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT name,mac,ips,gateway,dns,dhcp FROM host_nics WHERE host=$h ORDER BY name";
+            P(cmd, "$h", host);
+            using var r = cmd.ExecuteReader();
+            string S(int i) => r.IsDBNull(i) ? "" : r.GetString(i);
+            while (r.Read()) nics.Add(new NicInfo(S(0), S(1), S(2), S(3), S(4), !r.IsDBNull(5) && r.GetInt64(5) != 0));
+        }
+        return (disks, nics);
     }
 
     // Replaces the stored application list for one host. A failed read keeps the last good list and only records the failure.

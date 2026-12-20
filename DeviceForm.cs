@@ -98,6 +98,21 @@ internal sealed class DeviceForm : Form
         Add("Hardware", "Manufacturer", V("Manufacturer")); Add("Hardware", "Model", V("Model")); Add("Hardware", "Serial number", V("Serial"));
         Add("Hardware", "BIOS", V("BIOS")); Add("Hardware", "CPU", V("CPU")); Add("Hardware", "Memory", Num("RamGB", "GB"));
         Add("Hardware", "System drive size", Num("SizeCGB", "GB")); Add("Hardware", "System drive free", Num("FreeCGB", "GB"));
+        try
+        {
+            var (disks, nics) = Store.LoadHardwareDetail(host);
+            foreach (var d in disks)
+            {
+                string size = d.SizeGb is double sz ? sz.ToString("0.#") + " GB" : "";
+                string free = d.FreeGb is double fr ? ", " + fr.ToString("0.#") + " GB free" : "";
+                string extra = (d.Detail.Length > 0 ? ", " + d.Detail : "") + (d.Serial.Length > 0 ? ", S/N " + d.Serial : "");
+                Add(d.Kind == "Physical" ? "Physical disks" : "Volumes", d.Name, size + free + extra);
+            }
+            foreach (var n in nics)
+                Add("Network adapters", n.Name, $"MAC {n.Mac}" + (n.Ips.Length > 0 ? ", IP " + n.Ips : "") + (n.Gateway.Length > 0 ? ", gateway " + n.Gateway : "")
+                    + (n.Dns.Length > 0 ? ", DNS " + n.Dns : "") + (n.Dhcp ? ", DHCP" : ", static"));
+        }
+        catch { }
         Add("Operating system", "OS", V("OS")); Add("Operating system", "Version", V("OSVersion")); Add("Operating system", "Build", V("OSBuild"));
         Add("Operating system", "Release", V("OSRelease")); Add("Operating system", "Support status", V("OSSupport")); Add("Operating system", "Support ends", V("OSSupportEnds")); Add("Operating system", "Support note", V("OSSupportNote"));
         Add("Operating system", "Architecture", V("OSArch")); Add("Operating system", "Installed", V("OSInstalled")); Add("Operating system", "Last boot (UTC)", V("LastBootUtc"));
