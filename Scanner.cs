@@ -511,13 +511,37 @@ internal static class Scanner
     }
 }
 
+internal sealed class ScanBusyException : Exception
+{
+    internal ScanBusyException() : base("Another scan is already running against this inventory (for example a scheduled scan or a second WinPatch Monitor window). Wait for it to finish and try again.") { }
+}
+
+internal sealed record ScanTally(int Scanned, int Failed);
+
+// Only one scan may write to an inventory at a time. A lock file next to inventory.db works across processes (GUI + Task Scheduler)
+// and is released by Windows if a process dies. If the lock file cannot be created (permissions), scanning continues without it.
+internal static class ScanLock
+{
+    internal static IDisposable? Acquire()
+    {
+        try
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Store.DbPath))!, "scan.lock");
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1);
+        }
+        catch (IOException) { throw new ScanBusyException(); }
+        catch (Exception ex) { DiagLog.Write("-", "scanlock", "Scan lock unavailable, continuing without it: " + ex.Message); return null; }
+    }
+}
+
 internal static class ScanEngine
 {
     // Scans devices with bounded parallelism. Each result is written to SQLite as soon as it completes.
     // Cancelling stops new hosts from starting; hosts already in flight finish (WMI calls cannot be aborted).
-    internal static async Task RunAsync(IReadOnlyList<Device> devices, ScanOptions opt, IProgress<ScanProgress>? progress, CancellationToken ct)
+    internal static async Task<ScanTally> RunAsync(IReadOnlyList<Device> devices, ScanOptions opt, IProgress<ScanProgress>? progress, CancellationToken ct)
     {
-        int done = 0, total = devices.Count;
+        using var scanLock = ScanLock.Acquire();   // throws ScanBusyException when another scan is running
+        int done = 0, failed = 0, total = devices.Count;
         using var gate = new SemaphoreSlim(Math.Clamp(opt.Concurrency, 1, 100));
         TimeSpan limit = opt.SoftwareOnly
             ? opt.HostTimeout
@@ -543,12 +567,14 @@ internal static class ScanEngine
                 try { if (opt.SoftwareOnly) Store.SaveSoftware(d.Host, r); else if (opt.UpdatesOnly) Store.SaveUpdates(d.Host, r); else Store.SaveResult(d.Host, r); }
                 catch (Exception ex) { r = new ScanResult { Status = "Error", Message = "Could not save result: " + Scanner.Short(ex.Message) }; }
                 int n = Interlocked.Increment(ref done);
+                if (r.Status != "OK" || (r.UpdatesStatus.Length > 0 && r.UpdatesStatus != "OK") || (r.SoftwareStatus.Length > 0 && r.SoftwareStatus != "OK")) Interlocked.Increment(ref failed);
                 progress?.Report(new ScanProgress(d.Host, r.Status, n, total));
             }
             finally { gate.Release(); }
         }).ToList();
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
+        return new ScanTally(done, failed);
     }
 }
 

@@ -24,6 +24,12 @@ WinPatch Monitor v0.9 - setup notes
       Per-user installs need rights to read other users' loaded registry hives and may need admin too.
    f) Save the account in the app (Manage credentials) and select "Saved monitoring account".
 
+3b. SCHEDULED SCANS: EXIT CODES AND OVERLAP
+   WinPatchMonitor.exe --scan-all exits with: 0 = finished, every device OK | 1 = finished, some devices had problems |
+   2 = fatal error | 4 = skipped because another scan (scheduled or from the window) is running on the same inventory.
+   Use these in Task Scheduler / monitoring to alert on 1 and 2. Only one scan runs per inventory at a time (scan.lock next to
+   inventory.db). Unexpected program errors are written to startup-error.log next to inventory.db and the window keeps running.
+
 4. LOAD ON THE NETWORK
    Default is 20 parallel scans (maximum 100). Start there. Run the first full scan outside busy clinical hours and
    watch scan.log / diag log for time per host before raising it.
